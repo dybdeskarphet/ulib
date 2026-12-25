@@ -313,14 +313,25 @@ size_t FileStream::readp(void** pdest, size_t len)
   return read(*pdest, len);
 }
 
+// returns false, leaving no partial copy, on error - callers (e.g. moveFile) may delete src after success
 bool copyFile(FSPath src, FSPath dest)
 {
   std::ifstream src_strm(PLATFORM_STR(src.c_str()), std::ios::binary);
+  if(!src_strm)
+    return false;  // don't create or truncate dest
   std::ofstream dest_strm(PLATFORM_STR(dest.c_str()), std::ios::binary);
-  if(!dest_strm || !src_strm)
+  if(!dest_strm)
     return false;
-  dest_strm << src_strm.rdbuf();
-  return true;
+  std::vector<char> buff(1 << 16);
+  while(src_strm && dest_strm) {
+    src_strm.read(buff.data(), buff.size());
+    dest_strm.write(buff.data(), src_strm.gcount());
+  }
+  dest_strm.close();  // flush, so that write errors are reported
+  if(src_strm.eof() && !dest_strm.fail())
+    return true;
+  removeFile(dest.c_str());
+  return false;
 }
 
 std::string FSPath::extension() const
