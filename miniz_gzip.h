@@ -299,12 +299,21 @@ std::vector<bgz_block_info_t> bgz_get_index(minigz_in_t istrm)
   if(!(x[3] & 1 << 2) || (x[10] << 0 | x[11] << 8) < 4 || x[12] != 'S' || x[13] != 'L')
     return res;  // bgz header not present
 
+  // don't trust the index: there must be at least two whole entries (start and end of a block), in order
   size_t n = x[14] | (x[15] << 8);
+  if(n < 2*sizeof(bgz_block_info_t) || n % sizeof(bgz_block_info_t) != 0)
+    return res;
   uint8_t* temp = new uint8_t[n];
-  istrm.read(temp, n, istrm.ctx);
-  res.reserve(n/sizeof(bgz_block_info_t));
-  for(uint8_t* p = temp; p < temp + n; p += sizeof(bgz_block_info_t)) {
-    res.push_back({loadLE32(p), loadLE32(p + 4), loadLE32(p + 8), loadLE32(p + 12)});
+  if(size_t(istrm.read(temp, n, istrm.ctx)) == n) {
+    res.reserve(n/sizeof(bgz_block_info_t));
+    for(uint8_t* p = temp; p < temp + n; p += sizeof(bgz_block_info_t)) {
+      uint32_t offset = loadLE32(p);
+      if(!res.empty() && offset < res.back().offset) {
+        res.clear();
+        break;
+      }
+      res.push_back({offset, loadLE32(p + 4), loadLE32(p + 8), loadLE32(p + 12)});
+    }
   }
   delete[] temp;
   return res;
