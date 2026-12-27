@@ -543,12 +543,56 @@ bool createDir(const std::string& dir)
   return mkdir(dir.c_str(), S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH) != -1;  // mode 775
 }
 
+// copy a file, symlink (not followed), or folder and its contents; paths w/o trailing '/'
+static bool copyTree(const std::string& src, const std::string& dest)
+{
+  struct stat st;
+  if(lstat(src.c_str(), &st) != 0)
+    return false;
+  if(S_ISLNK(st.st_mode)) {
+    char target[PATH_MAX];
+    ssize_t n = readlink(src.c_str(), target, sizeof(target));
+    return n > 0 && n < ssize_t(sizeof(target)) && symlink(std::string(target, n).c_str(), dest.c_str()) == 0;
+  }
+  if(!S_ISDIR(st.st_mode))
+    return S_ISREG(st.st_mode) && copyFile(src, dest);  // opening, e.g., a FIFO would block
+  DIR* dirp = opendir(src.c_str());
+  if(!dirp)
+    return false;
+  bool ok = mkdir(dest.c_str(), (st.st_mode & 0777) | S_IRWXU) == 0;
+  struct dirent* dp;
+  while(ok && (dp = readdir(dirp)) != NULL) {
+    if(strcmp(dp->d_name, ".") != 0 && strcmp(dp->d_name, "..") != 0)
+      ok = copyTree(src + "/" + dp->d_name, dest + "/" + dp->d_name);
+  }
+  closedir(dirp);
+  return ok;
+}
+
 // main motivation for this is to allow actually moving file to be disabled for testing
 bool moveFile(FSPath src, FSPath dest)
 {
+  if(rename(src.c_str(), dest.c_str()) == 0)
+    return true;
   // rename across filesystems fails on linux w/ errno == EXDEV
-  return rename(src.c_str(), dest.c_str()) == 0 ||
-      (errno == EXDEV && copyFile(src, dest) && removeFile(src.c_str()));
+  if(errno != EXDEV)
+    return false;
+  if(!src.isDir())
+    return copyFile(src, dest) && removeFile(src.c_str());
+
+  const std::string from = src.path.substr(0, src.path.size() - 1);
+  const std::string to = dest.isDir() ? dest.path.substr(0, dest.path.size() - 1) : dest.path;
+  struct stat st;
+  if(lstat(to.c_str(), &st) == 0 || lstat(from.c_str(), &st) != 0)
+    return false;  // don't merge w/ or overwrite anything
+  const bool islink = S_ISLNK(st.st_mode);
+  if(!copyTree(from, to)) {
+    // remove partial copy
+    if(lstat(to.c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+      removeDir(FSPath(to + "/"));
+    return false;
+  }
+  return islink ? removeFile(from) : removeDir(src);
 }
 
 bool removeFile(const std::string& name)
