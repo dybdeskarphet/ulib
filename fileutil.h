@@ -698,6 +698,17 @@ bool removeDir(const FSPath& path, bool rmtopdir)
 
   for(const std::string& child : contents) {
     FSPath childpath = path.child(child);
+#if !PLATFORM_WIN
+    // remove a symlink to a folder itself, not the contents of its target
+    struct stat st;
+    std::string link = path.child(child).path;
+    if(childpath.isDir())
+      link.pop_back();
+    if(childpath.isDir() && lstat(link.c_str(), &st) == 0 && S_ISLNK(st.st_mode)) {
+      ok = removeFile(link) && ok;
+      continue;
+    }
+#endif
     ok = (childpath.isDir() ? removeDir(childpath) : removeFile(childpath.path)) && ok;
   }
 #if PLATFORM_WIN
