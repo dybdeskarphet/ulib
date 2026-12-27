@@ -158,7 +158,9 @@ public:
   std::string name() const { return path.substr(path.find_last_of('/', path.size() - 2) + 1); }
   std::string filePath() const { return isDir() ? path.substr(0, path.size() - 1) : path; }
   std::string fileName() const { std::string n = name(); if(!n.empty() && isDir()) { n.pop_back(); } return n; }
-  std::string baseName() const { std::string base = fileName(); return base.substr(0, base.find_last_of('.')); }
+  // name w/o extension; folders don't have extensions
+  std::string baseName() const
+    { std::string base = fileName(); return isDir() ? base : base.substr(0, base.find_last_of('.')); }
   std::string basePath() const { return path.substr(0, path.find_last_of('.')); }
   std::string extension() const;
 
